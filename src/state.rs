@@ -34,6 +34,14 @@ pub struct Status {
     pub updated_at: u64,
 }
 
+/// Port from HEARTH_PORT when it is set to a number, so a unit's Environment=
+/// line or a one-off `HEARTH_PORT=0 hearth serve` is honoured everywhere.
+pub fn env_port() -> Option<u16> {
+    std::env::var("HEARTH_PORT")
+        .ok()
+        .and_then(|value| value.trim().parse::<u16>().ok())
+}
+
 pub fn now_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -60,11 +68,13 @@ pub fn status_path() -> Result<PathBuf, String> {
 }
 
 /// The address a person can click, even when the server listens on every interface.
+/// IPv6 literals are bracketed so the URL and the probe address stay parseable.
 pub fn url_for(bind: &str, port: u16) -> String {
     let host = match bind {
-        "0.0.0.0" => "127.0.0.1",
-        "::" | "[::]" => "[::1]",
-        other => other,
+        "0.0.0.0" => "127.0.0.1".to_string(),
+        "::" | "[::]" => "[::1]".to_string(),
+        other if other.contains(':') && !other.starts_with('[') => format!("[{other}]"),
+        other => other.to_string(),
     };
     format!("http://{host}:{port}")
 }
@@ -127,9 +137,21 @@ pub fn read(path: &Path) -> Option<Status> {
 /// Records that the server is down. Keeps the last address for the widget, and
 /// does nothing when the file already says stopped, so repeated stops (the
 /// server's own shutdown handler and the unit's ExecStopPost) cause one write.
-pub fn mark_stopped(path: &Path) -> Result<(), String> {
+///
+/// A caller that knows which process it is (the server itself, passing its
+/// own pid) only flips a file that still names it; a caller that does not (the
+/// unit's ExecStopPost, or `hearth mark-stopped`) only flips a file whose pid
+/// is gone. Either way a live, newer server's record is never overwritten.
+pub fn mark_stopped(path: &Path, caller_pid: Option<u32>) -> Result<(), String> {
     let next = match read(path) {
         Some(current) if current.state == RunState::Running => {
+            let owns_it = match caller_pid {
+                Some(pid) => current.pid == Some(pid),
+                None => !current.pid.map(is_pid_alive).unwrap_or(false),
+            };
+            if !owns_it {
+                return Ok(());
+            }
             let mut next = current;
             next.state = RunState::Stopped;
             next.pid = None;
@@ -139,7 +161,7 @@ pub fn mark_stopped(path: &Path) -> Result<(), String> {
             next
         }
         Some(_) => return Ok(()),
-        None => Status::stopped(DEFAULT_PORT),
+        None => Status::stopped(env_port().unwrap_or(DEFAULT_PORT)),
     };
     write_atomic(path, &next)
 }
@@ -188,6 +210,8 @@ mod tests {
         assert_eq!(url_for("127.0.0.1", 47800), "http://127.0.0.1:47800");
         assert_eq!(url_for("0.0.0.0", 47800), "http://127.0.0.1:47800");
         assert_eq!(url_for("::", 47800), "http://[::1]:47800");
+        assert_eq!(url_for("::1", 47800), "http://[::1]:47800");
+        assert_eq!(url_for("[::1]", 47800), "http://[::1]:47800");
         assert_eq!(url_for("100.64.0.5", 9000), "http://100.64.0.5:9000");
     }
 
@@ -206,7 +230,8 @@ mod tests {
     fn mark_stopped_keeps_the_address_and_clears_the_pid() {
         let path = temp_path("markstopped");
         write_atomic(&path, &Status::running("127.0.0.1", 47802, 4242, 1000)).unwrap();
-        mark_stopped(&path).unwrap();
+        // The server that wrote the file (pid 4242) shuts down.
+        mark_stopped(&path, Some(4242)).unwrap();
         let stopped = read(&path).unwrap();
         assert_eq!(stopped.state, RunState::Stopped);
         assert_eq!(stopped.pid, None);
@@ -214,17 +239,38 @@ mod tests {
         assert_eq!(stopped.url, "http://127.0.0.1:47802");
         // Second call leaves the file alone.
         let before = fs::read_to_string(&path).unwrap();
-        mark_stopped(&path).unwrap();
+        mark_stopped(&path, Some(4242)).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), before);
+    }
+
+    #[test]
+    fn mark_stopped_never_overwrites_a_newer_server() {
+        let path = temp_path("newer");
+        let mine = std::process::id();
+        write_atomic(&path, &Status::running("127.0.0.1", 47800, mine, 1000)).unwrap();
+        // Another process (no pid) must leave a live server's record alone.
+        mark_stopped(&path, None).unwrap();
+        assert_eq!(read(&path).unwrap().state, RunState::Running);
+        // An older server shutting down must leave a newer one's record alone.
+        mark_stopped(&path, Some(mine.wrapping_add(1))).unwrap();
+        assert_eq!(read(&path).unwrap().state, RunState::Running);
+    }
+
+    #[test]
+    fn mark_stopped_without_a_pid_flips_a_record_whose_process_is_gone() {
+        let path = temp_path("deadpid");
+        write_atomic(&path, &Status::running("127.0.0.1", 47800, 0, 1000)).unwrap();
+        mark_stopped(&path, None).unwrap();
+        assert_eq!(read(&path).unwrap().state, RunState::Stopped);
     }
 
     #[test]
     fn mark_stopped_creates_the_file_when_missing() {
         let path = temp_path("missing");
-        mark_stopped(&path).unwrap();
+        mark_stopped(&path, None).unwrap();
         let stopped = read(&path).unwrap();
         assert_eq!(stopped.state, RunState::Stopped);
-        assert_eq!(stopped.port, DEFAULT_PORT);
+        assert!(stopped.port == DEFAULT_PORT || stopped.port == env_port().unwrap_or(DEFAULT_PORT));
     }
 
     #[test]

@@ -103,7 +103,10 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:47800/nope   # 404, {"
   (pid and startedAt null) when it exits on SIGTERM/SIGINT.
 - `hearth mark-stopped` turns a running file into stopped and does nothing when it is already
   stopped, so the server's shutdown handler and the unit's `ExecStopPost` cause a single write.
-  The unit runs it after a crash too, before systemd restarts the server.
+  The unit runs it after a crash too, before systemd restarts the server. A shutdown only flips
+  a record it owns: the server passes its own pid and flips only a file naming it, while
+  `hearth mark-stopped` flips only a file whose pid is gone, so a newer server's state is never
+  overwritten.
 - `hearth status` and `hearth start` check the pid in the file against `/proc`, so a stale
   `running` left by a hard kill reads as stopped.
 - The widget reads `state`, `port`, `url` and `startedAt` from it; an edit to the JSON shape

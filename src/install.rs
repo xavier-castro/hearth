@@ -99,17 +99,19 @@ fn install_binary(dest: &Path) -> Result<(), String> {
             .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
     }
     let tmp = dest.with_file_name(format!(".hearth.tmp.{}", std::process::id()));
-    fs::copy(&source, &tmp).map_err(|e| format!("cannot copy to {}: {e}", tmp.display()))?;
-    let mut perms = fs::metadata(&tmp)
-        .map_err(|e| format!("cannot read {}: {e}", tmp.display()))?
-        .permissions();
-    perms.set_mode(0o755);
-    fs::set_permissions(&tmp, perms).map_err(|e| format!("cannot chmod {}: {e}", tmp.display()))?;
-    if let Err(e) = fs::rename(&tmp, dest) {
+    let prepared = (|| -> Result<(), String> {
+        fs::copy(&source, &tmp).map_err(|e| format!("cannot copy to {}: {e}", tmp.display()))?;
+        let mut perms = fs::metadata(&tmp)
+            .map_err(|e| format!("cannot read {}: {e}", tmp.display()))?
+            .permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(&tmp, perms).map_err(|e| format!("cannot chmod {}: {e}", tmp.display()))?;
+        fs::rename(&tmp, dest).map_err(|e| format!("cannot install {}: {e}", dest.display()))
+    })();
+    if prepared.is_err() {
         let _ = fs::remove_file(&tmp);
-        return Err(format!("cannot install {}: {e}", dest.display()));
     }
-    Ok(())
+    prepared
 }
 
 fn write_plugin(dir: &Path) -> Result<(), String> {
@@ -158,7 +160,14 @@ fn put_on_bar() -> Result<(), String> {
     let mut last = String::new();
     for _ in 0..15 {
         match run("omarchy", &["bar", "put", PLUGIN_ID, "--section", "right"]) {
-            Ok(_) => return Ok(()),
+            Ok(output) => {
+                // omarchy bar put exits 0 even when the shell never answered and
+                // the widget was not placed; it says so in its output.
+                if output.to_ascii_lowercase().contains("was not put on the bar") {
+                    return Err(output);
+                }
+                return Ok(());
+            }
             Err(error) => {
                 last = error;
                 // The shell scans the plugin folder asynchronously; wait for it.
@@ -181,7 +190,7 @@ pub fn install() -> Result<(), String> {
     write_file(&paths.icon_path(), ICON_FILE)?;
     write_plugin(&paths.plugin_dir())?;
     // The bar widget follows this file from the first moment; make sure it exists.
-    state::mark_stopped(&paths.status_path())?;
+    state::mark_stopped(&paths.status_path(), None)?;
 
     run("systemctl", &["--user", "daemon-reload"])?;
     run("systemctl", &["--user", "enable", UNIT_NAME])?;
@@ -218,8 +227,12 @@ pub fn uninstall() -> Result<(), String> {
     let paths = Paths::from_env()?;
 
     // Take the widget off the bar while the shell still knows the plugin.
-    let _ = run("omarchy", &["plugin", "disable", PLUGIN_ID]);
-    let _ = run("systemctl", &["--user", "disable", "--now", UNIT_NAME]);
+    if let Err(error) = run("omarchy", &["plugin", "disable", PLUGIN_ID]) {
+        eprintln!("hearth: warning: could not remove the bar widget: {error}");
+    }
+    if let Err(error) = run("systemctl", &["--user", "disable", "--now", UNIT_NAME]) {
+        eprintln!("hearth: warning: could not stop and disable the service: {error}");
+    }
 
     remove_file(&paths.unit_path())?;
     remove_file(&paths.desktop_path())?;

@@ -37,7 +37,7 @@ fn main() -> ExitCode {
                         .filter(|value| !value.is_empty())
                 })
                 .unwrap_or_else(|| state::DEFAULT_BIND.to_string());
-            let port = port.or_else(service::env_port).unwrap_or(state::DEFAULT_PORT);
+            let port = port.or_else(state::env_port).unwrap_or(state::DEFAULT_PORT);
             let runtime = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
                 Ok(runtime) => runtime,
                 Err(error) => {

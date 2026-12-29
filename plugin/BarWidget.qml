@@ -182,6 +182,9 @@ BarWidget {
       statusFile.reload()
       root.settle()
       if (root.settleTries >= 20) {
+        // systemctl exited 0 but the service never reached the wanted state
+        // (for example the port was taken, so 'serve' died before writing).
+        if (root.lastError === "") root.lastError = strings.t("error.failed")
         root.pendingAction = ""
         stop()
       }

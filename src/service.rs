@@ -2,17 +2,11 @@
 
 use crate::state::{self, RunState, Status};
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpStream};
+use std::net::{TcpStream, ToSocketAddrs};
 use std::process::{Command, Output};
 use std::time::{Duration, Instant};
 
 pub const UNIT: &str = "hearth.service";
-
-pub fn env_port() -> Option<u16> {
-    std::env::var("HEARTH_PORT")
-        .ok()
-        .and_then(|v| v.trim().parse::<u16>().ok())
-}
 
 pub fn systemctl(args: &[&str]) -> Result<Output, String> {
     Command::new("systemctl")
@@ -39,9 +33,27 @@ pub fn systemctl_checked(args: &[&str]) -> Result<(), String> {
     Err(message)
 }
 
-/// One GET /health against the loopback port. True only when the server says ok.
-pub fn probe_health(port: u16) -> bool {
-    let Ok(addr) = format!("127.0.0.1:{port}").parse::<SocketAddr>() else {
+/// The host to probe from a status URL: "http://127.0.0.1:47800" -> "127.0.0.1",
+/// "http://[::1]:47800" -> "[::1]".
+fn probe_host(url: &str) -> &str {
+    let rest = url.strip_prefix("http://").unwrap_or(url);
+    let host_port = rest.split('/').next().unwrap_or(rest);
+    if let Some(end) = host_port.rfind(']') {
+        return &host_port[..=end];
+    }
+    match host_port.rsplit_once(':') {
+        Some((host, _)) => host,
+        None => host_port,
+    }
+}
+
+/// One GET /health against the host and port the status file names. True only
+/// when the server says ok.
+pub fn probe_health(host: &str, port: u16) -> bool {
+    let Ok(mut addr) = format!("{host}:{port}").to_socket_addrs() else {
+        return false;
+    };
+    let Some(addr) = addr.next() else {
         return false;
     };
     let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(200)) else {
@@ -50,7 +62,7 @@ pub fn probe_health(port: u16) -> bool {
     let _ = stream.set_read_timeout(Some(Duration::from_millis(400)));
     let _ = stream.set_write_timeout(Some(Duration::from_millis(400)));
     let request = format!(
-        "GET /health HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
+        "GET /health HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n"
     );
     if stream.write_all(request.as_bytes()).is_err() {
         return false;
@@ -83,7 +95,7 @@ fn current_status() -> Option<Status> {
 /// The running server's reconciled status, if it is up and answering /health.
 pub fn running_status() -> Option<Status> {
     let status = current_status()?;
-    if status.state == RunState::Running && probe_health(status.port) {
+    if status.state == RunState::Running && probe_health(probe_host(&status.url), status.port) {
         Some(status)
     } else {
         None
@@ -198,7 +210,7 @@ pub fn status(json: bool) -> i32 {
         .map(|status| status.state == RunState::Running)
         .unwrap_or(false);
     let status = current.unwrap_or_else(|| {
-        Status::stopped(env_port().unwrap_or(state::DEFAULT_PORT))
+        Status::stopped(state::env_port().unwrap_or(state::DEFAULT_PORT))
     });
     if json {
         match serde_json::to_string(&status) {
@@ -242,7 +254,7 @@ pub fn logs(follow: bool) -> Result<(), String> {
 
 pub fn mark_stopped() -> Result<(), String> {
     let path = state::status_path()?;
-    state::mark_stopped(&path)
+    state::mark_stopped(&path, None)
 }
 
 #[cfg(test)]
@@ -255,6 +267,13 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         drop(listener);
-        assert!(!probe_health(port));
+        assert!(!probe_health("127.0.0.1", port));
+    }
+
+    #[test]
+    fn probe_host_reads_ipv4_and_bracketed_ipv6_urls() {
+        assert_eq!(probe_host("http://127.0.0.1:47800"), "127.0.0.1");
+        assert_eq!(probe_host("http://[::1]:47800"), "[::1]");
+        assert_eq!(probe_host("http://localhost:9000/"), "localhost");
     }
 }

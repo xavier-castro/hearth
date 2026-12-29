@@ -104,7 +104,12 @@ async fn not_found() -> impl IntoResponse {
 /// what the tests and the install smoke check use.
 pub async fn serve(bind: &str, port: u16) -> Result<(), String> {
     let status_path = state::status_path()?;
-    let addr = format!("{bind}:{port}");
+    // IPv6 literals need brackets before a port: "::1" -> "[::1]:47800".
+    let addr = if bind.contains(':') && !bind.starts_with('[') {
+        format!("[{bind}]:{port}")
+    } else {
+        format!("{bind}:{port}")
+    };
     let listener = tokio::net::TcpListener::bind(&addr)
         .await
         .map_err(|e| format!("cannot listen on {addr}: {e}"))?;
@@ -120,8 +125,9 @@ pub async fn serve(bind: &str, port: u16) -> Result<(), String> {
         .await
         .map_err(|e| format!("server error: {e}"));
 
-    // Whether serving ended cleanly or not, the server is gone now.
-    let stopped = state::mark_stopped(&status_path);
+    // Whether serving ended cleanly or not, the server is gone now. Passing our
+    // pid means a newer server that already took over the status file is left alone.
+    let stopped = state::mark_stopped(&status_path, Some(std::process::id()));
     result?;
     stopped
 }
