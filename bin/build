@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# bin/build — compile the hearth binary into target/debug/.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+cargo build "$@"

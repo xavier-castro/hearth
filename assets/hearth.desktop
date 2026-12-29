@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Hearth
+Name[da]=Hearth
+Comment=Start the Hearth background server
+Comment[da]=Start Hearth-bagvedserveren
+Exec=hearth launch
+Icon=hearth
+Terminal=false
+Categories=Utility;
+Keywords=server;background;
+StartupNotify=false

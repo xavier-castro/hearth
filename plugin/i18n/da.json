@@ -1,0 +1,18 @@
+{
+  "popup.title": "Hearth",
+  "state.running": "Kører",
+  "state.stopped": "Stoppet",
+  "state.starting": "Starter…",
+  "state.stopping": "Stopper…",
+  "action.start": "Start server",
+  "action.stop": "Stop server",
+  "popup.uptime": "Aktiv i %1",
+  "tooltip.running": "Hearth-server: kører på %1",
+  "tooltip.stopped": "Hearth-server: stoppet",
+  "tooltip.starting": "Hearth-server: starter…",
+  "tooltip.stopping": "Hearth-server: stopper…",
+  "error.failed": "Tjenesten skiftede ikke tilstand",
+  "uptime.seconds": { "one": "%1 s", "other": "%1 s" },
+  "uptime.minutes": { "one": "%1 min", "other": "%1 min" },
+  "uptime.hoursMinutes": "%1 t %2 min"
+}

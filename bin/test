@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# bin/test — unit and integration tests, plus the plugin manifest and catalog checks.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+cargo test "$@"
+omarchy plugin validate plugin
+python3 scripts/check-catalogs.py plugin

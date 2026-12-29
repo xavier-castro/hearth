@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# bin/install — build release and install the binary, service (autostart),
+# launcher entry and bar widget for this user, then start the service.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+cargo build --release
+exec ./target/release/hearth install "$@"

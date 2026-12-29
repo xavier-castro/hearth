@@ -1,0 +1,18 @@
+[Unit]
+Description=Hearth background server
+After=network.target
+
+[Service]
+Type=simple
+# Change the port or address here (default 127.0.0.1:47800), then:
+#   systemctl --user daemon-reload && systemctl --user restart hearth.service
+# Environment=HEARTH_PORT=47800
+# Environment=HEARTH_BIND=127.0.0.1
+ExecStart=%h/.local/bin/hearth serve
+ExecStopPost=%h/.local/bin/hearth mark-stopped
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

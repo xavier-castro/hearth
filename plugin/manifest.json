@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "id": "xavier.hearth",
+  "name": "Hearth",
+  "version": "0.1.0",
+  "author": "xavier",
+  "license": "MIT",
+  "description": "Shows whether the Hearth background server is running and starts or stops it.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Hearth",
+    "description": "Hearth background server: running or stopped, click for the address and the start/stop button.",
+    "category": "Status",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}
