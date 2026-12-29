@@ -69,18 +69,95 @@ restart hearth.service`. `HEARTH_NO_NOTIFY=1` silences `hearth launch`'s notific
 
 ## Endpoints
 
+All responses are JSON. The server listens on loopback only unless `HEARTH_BIND` says otherwise.
+Each call to `/`, `/health` and `/hello` increments the `requests` counter that `/health`
+reports.
+
+| Method | Path | Query | Response |
+| --- | --- | --- | --- |
+| `GET` | `/` | — | `200` service name, version and the endpoint list |
+| `GET` | `/health` | — | `200` liveness: `status`, `service`, `version`, `uptimeSeconds`, `requests` |
+| `GET` | `/hello` | `name` (optional) | `200` `{"message":"Hello, <name>!"}` — missing or blank `name` greets `World`, the name is trimmed and cut at 80 characters |
+| any | anything else | — | `404` `{"error":"not_found"}` |
+
 ```sh
-curl -s http://127.0.0.1:47800/health
-# {"status":"ok","service":"hearth","version":"0.1.0","uptimeSeconds":5,"requests":2}
-
-curl -s 'http://127.0.0.1:47800/hello?name=Xavier'
-# {"message":"Hello, Xavier!"}       (/hello alone says "Hello, World!")
-
 curl -s http://127.0.0.1:47800/
 # {"service":"hearth","version":"0.1.0","endpoints":["/health","/hello"]}
 
-curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:47800/nope   # 404, {"error":"not_found"}
+curl -s http://127.0.0.1:47800/health
+# {"status":"ok","service":"hearth","version":"0.1.0","uptimeSeconds":5,"requests":2}
+
+curl -s http://127.0.0.1:47800/hello
+# {"message":"Hello, World!"}
+
+curl -s 'http://127.0.0.1:47800/hello?name=Xavier'
+# {"message":"Hello, Xavier!"}
+
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:47800/nope
+# 404
+curl -s http://127.0.0.1:47800/nope
+# {"error":"not_found"}
 ```
+
+A new route is one handler in `src/server.rs` plus one `.route(...)` line in `router()`; see the
+"Reusing this as a starter" section below.
+
+## Bar widget
+
+The widget is the Omarchy shell plugin `xavier.hearth`, installed to
+`~/.config/omarchy/plugins/xavier.hearth/` and placed in the bar's `right` section by
+`hearth install` (`omarchy bar put xavier.hearth --section right`).
+
+![Hearth bar widget: running on top, stopped below](docs/bar-widget.png)
+
+*Top: running, the server glyph in the theme accent. Bottom: stopped, the same glyph dimmed.*
+
+### States
+
+| Server state | Bar | Card |
+| --- | --- | --- |
+| running | server glyph in the accent colour | "Running", address, uptime, **Stop server** |
+| stopped | glyph dimmed | "Stopped", last address, **Start server** |
+| starting / stopping | glyph in the normal foreground colour while a click settles | "Starting…" / "Stopping…", button disabled |
+| action failed | returns to the real state | error line: last line of systemctl's stderr, or "The service did not change state" |
+
+### Interaction
+
+| Action | What happens |
+| --- | --- |
+| Left click | Opens the card (`PopupCard`): state dot and label, address, uptime while running, error line if the last action failed, and one Start/Stop button. Clicking anywhere else closes it. |
+| Right click | Starts or stops the service directly, without opening the card. |
+| Start / Stop button | Runs `systemctl --user start hearth.service` or `... stop hearth.service`, shows Starting…/Stopping…, and settles as soon as the status file reports the new state. It re-reads the file every 150 ms for up to 3 s after a click, then shows the error line if nothing changed. |
+
+### How it follows the server
+
+- It watches `~/.local/state/hearth/status.json` with a `FileView` (`watchChanges: true`), so
+  the bar follows start/stop/restart from any source (the widget, `hearth start`/`stop`/`restart`,
+  `systemctl --user`, or a crash handled by the unit's `ExecStopPost`) without polling.
+- It reads `state`, `port`, `url` and `startedAt` from the file. `startedAt` drives the uptime,
+  refreshed by a 1 s timer that runs only while the card is open.
+- Icons are Nerd Font Material glyphs: `md-server` (`\u{F048B}`), `md-play` (`\u{F040A}`),
+  `md-stop` (`\u{F04DB}`).
+- Every `Text` uses `Text.PlainText`; the address and systemctl's error line are external text.
+- Visible strings live in `plugin/i18n/en.json` and `plugin/i18n/da.json` and follow the Omarchy
+  language live through `Commons.Translations`.
+
+### Moving, previewing, removing
+
+```sh
+omarchy bar move xavier.hearth --section centerEnd   # or drag it on the bar
+omarchy plugin disable xavier.hearth                 # take it off the bar
+omarchy plugin enable xavier.hearth --section right  # put it back
+
+omarchy agent look plugin plugin                        # render on a bar strip (current state)
+omarchy agent look plugin plugin --set fileState=running
+omarchy agent look plugin plugin --set fileState=stopped
+```
+
+If the widget shows stopped while `hearth status` says running, the shell and the server disagree
+on `XDG_STATE_HOME` (the widget reads `$XDG_STATE_HOME/hearth/status.json`, else
+`~/.local/state/hearth/status.json`). If a Start click ends in the error line, `hearth logs` and
+`systemctl --user status hearth.service` show why.
 
 ## Status file
 
@@ -126,14 +203,6 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:47800/nope   # 404, {"
 - `scripts/check-catalogs.py plugin` — every `strings.t()` key in the QML is in `en.json`, no
   unused keys, `da.json` has the same keys and placeholders, English plurals use `one`/`other`.
 
-Look at the widget without touching the running bar:
-
-```sh
-omarchy agent look plugin plugin                        # current server state
-omarchy agent look plugin plugin --set fileState=stopped
-omarchy agent look plugin plugin --set fileState=running
-```
-
 ## Reusing this as a starter for the next server
 
 1. Copy `~/Projects/hearth` to the new name and `grep -ril hearth .` — the name appears in
@@ -163,6 +232,7 @@ src/service.rs        systemctl wrapper, health probe/wait, launch notifications
 src/install.rs        embedded assets -> user dirs; systemd + Omarchy CLI calls; uninstall
 assets/               hearth.service, hearth.desktop, hearth.svg (embedded into the binary)
 plugin/               Omarchy bar widget: manifest.json, BarWidget.qml, i18n/{en,da}.json
+docs/                 bar-widget.png (the two widget states, from omarchy agent look plugin)
 tests/                http.rs, install.rs (drive the real binary)
 bin/                  build, test, install
 scripts/              check-catalogs.py (run by bin/test)
